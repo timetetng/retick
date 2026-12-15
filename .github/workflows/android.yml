@@ -69,6 +69,13 @@ jobs:
           cd app
           pnpm tauri android init --ci
 
+      - name: 覆盖 Android 图标
+        run: |
+          # tauri android init 会从模板拷进默认黄蓝图标，icons/android 里的不会被自动使用
+          RES=app/src-tauri/gen/android/app/src/main/res
+          cp -r app/src-tauri/icons/android/. "$RES"/
+          find "$RES" -name "ic_launcher*.png" | sort
+
       - name: 构建 APK（release, aarch64）
         run: |
           cd app
