@@ -126,6 +126,11 @@ CREATE TABLE IF NOT EXISTS bars_daily(
   PRIMARY KEY(code, date)
 );
 
+CREATE TABLE IF NOT EXISTS data_stats(
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS symbols(
   code TEXT PRIMARY KEY,
   name TEXT,

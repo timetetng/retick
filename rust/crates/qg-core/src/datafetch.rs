@@ -10,6 +10,7 @@ use crate::config;
 use crate::db;
 use crate::market;
 use rusqlite::params;
+use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
@@ -124,7 +125,7 @@ fn now_iso() -> String {
     chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string()
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct DataStatus {
     pub codes: i64,
     pub bars: i64,
@@ -143,8 +144,42 @@ pub fn today() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
+/// 数据状态缓存：COUNT(DISTINCT code) / COUNT(*) 在 380 万行上要全表扫，
+/// 真机实测 /api/data/status 要 8.5s，而数据只在导入/下载完成后才变。
+/// 算一次把结果存进 data_stats 表，写数据时清掉，下次重新算。
+pub fn invalidate_status_cache(cfg: &config::Config) {
+    if let Ok(c) = db::open(&cfg.db_path) {
+        let _ = c.execute("DELETE FROM data_stats WHERE key='status'", []);
+    }
+}
+
+/// 计算串行化：后台预热线程和首页请求同时来了，只算一次
+static STATUS_LOCK: Mutex<()> = Mutex::new(());
+
 pub fn status(cfg: &config::Config) -> anyhow::Result<DataStatus> {
+    let _guard = STATUS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let c = db::open(&cfg.db_path)?;
+    let cached: Option<String> = c
+        .query_row("SELECT value FROM data_stats WHERE key='status'", [], |r| r.get(0))
+        .optional()
+        .ok()
+        .flatten();
+    if let Some(txt) = cached {
+        if let Ok(st) = serde_json::from_str::<DataStatus>(&txt) {
+            return Ok(st);
+        }
+    }
+    let st = status_compute(&c)?;
+    if let Ok(txt) = serde_json::to_string(&st) {
+        let _ = c.execute(
+            "INSERT OR REPLACE INTO data_stats(key,value) VALUES('status',?)",
+            params![txt],
+        );
+    }
+    Ok(st)
+}
+
+fn status_compute(c: &rusqlite::Connection) -> anyhow::Result<DataStatus> {
     // 交易日数从 calendar 数：380 万行的 bars_5m 上做
     // COUNT(DISTINCT substr(ts,1,10)) 要全表扫，手机上要好几秒。
     let (codes, bars): (i64, i64) = c.query_row(
@@ -157,8 +192,13 @@ pub fn status(cfg: &config::Config) -> anyhow::Result<DataStatus> {
     let daily_bars: i64 = c.query_row("SELECT COUNT(*) FROM bars_daily", [], |r| r.get(0))?;
     let symbols: i64 =
         c.query_row("SELECT COUNT(*) FROM symbols WHERE type='stock'", [], |r| r.get(0))?;
-    let (start, end): (Option<String>, Option<String>) =
-        c.query_row("SELECT MIN(ts), MAX(ts) FROM bars_5m", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    // MIN/MAX 走 idx_bars5_ts 索引，LIMIT 1 毫秒级；原来的 MIN()/MAX() 会全表扫
+    let start: Option<String> = c
+        .query_row("SELECT ts FROM bars_5m ORDER BY ts LIMIT 1", [], |r| r.get(0))
+        .optional()?;
+    let end: Option<String> = c
+        .query_row("SELECT ts FROM bars_5m ORDER BY ts DESC LIMIT 1", [], |r| r.get(0))
+        .optional()?;
     Ok(DataStatus {
         codes,
         bars,
@@ -303,6 +343,7 @@ pub fn rebuild_calendar(cfg: &config::Config) -> anyhow::Result<i64> {
         }
     }
     tx.commit()?;
+    let _ = c.execute("DELETE FROM data_stats WHERE key='status'", []);
     Ok(tss.len() as i64)
 }
 

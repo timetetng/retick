@@ -41,12 +41,13 @@ export default function SavesPage() {
   async function load() {
     setLoading(true)
     try {
-      // 首次部署：库里没数据直接引导到「数据准备」页
-      const st = await api.dataStatus().catch(() => null)
-      if (st && !st.ready) setNoData(true)
-      setIndexBuilding(!!st?.index_building)
-      setSaves((await api.saves()).saves)
-    } catch (e: any) { setErr(e.message) }
+      // 存档列表和行情状态并行取：dataStatus 冷启动要扫大库，不能挡住存档渲染
+      await api.saves().then(r => { setSaves(r.saves); setLoading(false) })
+      api.dataStatus().catch(() => null).then(st => {
+        if (st && !st.ready) setNoData(true)
+        setIndexBuilding(!!st?.index_building)
+      })
+    } catch (e: any) { setErr(e.message); setLoading(false) }
     setLoading(false)
   }
   useEffect(() => { load() }, [])

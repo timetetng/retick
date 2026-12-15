@@ -1505,6 +1505,17 @@ pub async fn serve(listener: tokio::net::TcpListener, state: std::sync::Arc<AppS
 pub fn make_state(db_path: String, dist: Option<std::path::PathBuf>, port: u16) -> anyhow::Result<std::sync::Arc<AppState>> {
     db::init_db(&db_path)?;
     ensure_indexes_bg(db_path.clone());
+    // 数据状态（COUNT(DISTINCT code) 等）在 745MB 库上冷启动要好几秒，
+    // 启动后后台先算好写进缓存表，等首页来问时直接命中
+    {
+        let p = db_path.clone();
+        std::thread::spawn(move || {
+            let t = std::time::Instant::now();
+            let cfg = config::Config::new(&p);
+            let _ = datafetch::status(&cfg);
+            println!("[qgperf] status warm {:.1}s", t.elapsed().as_secs_f64());
+        });
+    }
     let mut cfg = config::Config::new(db_path);
     cfg.port = port;
     Ok(std::sync::Arc::new(AppState { cfg, dist }))

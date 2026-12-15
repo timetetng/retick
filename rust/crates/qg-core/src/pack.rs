@@ -56,6 +56,7 @@ pub fn import_db(cfg: &config::Config, src: &str) -> anyhow::Result<ImportResult
 
     // 最后统一按 bars_5m 重建一次交易日历，避免导入的索引和本库错位
     let _ticks = datafetch::rebuild_calendar(cfg).unwrap_or(0);
+    datafetch::invalidate_status_cache(cfg);
 
     let (codes, days): (i64, i64) = conn.query_row(
         "SELECT (SELECT COUNT(DISTINCT code) FROM bars_5m), (SELECT COUNT(DISTINCT date) FROM calendar)",
