@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from 'react-router-dom'
 import LoginPage from './pages/LoginPage'
 import SavesPage from './pages/SavesPage'
 import TradePage from './pages/TradePage'
+import WatchPage from './pages/WatchPage'
 import ReportPage from './pages/ReportPage'
 import MarketPage from './pages/MarketPage'
 import HoldingsPage from './pages/HoldingsPage'
@@ -54,6 +55,7 @@ export default function App() {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/" element={<Guard><SavesPage /></Guard>} />
       <Route path="/trade/:id" element={<Guard><TradePage /></Guard>} />
+      <Route path="/watch/:id" element={<Guard><WatchPage /></Guard>} />
       <Route path="/market/:id" element={<Guard><MarketPage /></Guard>} />
       <Route path="/holdings/:id" element={<Guard><HoldingsPage /></Guard>} />
       <Route path="/report/:id" element={<Guard><ReportPage /></Guard>} />

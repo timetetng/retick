@@ -10,7 +10,7 @@ export const pct = (v: number) => (v >= 0 ? '+' : '') + v.toFixed(2) + '%'
 export const cls = (v: number) => (v > 0 ? 'text-up' : v < 0 ? 'text-down' : 'text-slate-300')
 export const price2 = (v: number) => v.toFixed(2)
 
-export type Tab = 'trade' | 'market' | 'holdings' | 'report'
+export type Tab = 'trade' | 'watch' | 'market' | 'holdings' | 'report'
 
 interface ShellProps {
   saveId: number
@@ -60,6 +60,7 @@ export function Shell({ saveId, detail, tab, onAdvance, advancing, stopPlay, chi
 
   const tabs: [Tab, string][] = [
     ['trade', '交易'],
+    ['watch', '自选'],
     ['market', '大盘'],
     ['holdings', '持仓'],
     ['report', '报告'],

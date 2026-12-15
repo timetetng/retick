@@ -27,6 +27,19 @@ html, body, #root {
   }
 }
 
+/* 游戏/看盘界面全是按钮和数字，长按会弹出「选择/复制」很碍事：
+   只留输入框允许选中 */
+body, button, a, div, span, td, th, label, svg {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+input, textarea, .selectable {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
 body {
   background: #0b0e14;
   color: #dfe6f2;

@@ -785,9 +785,34 @@ async fn get_watch(
     headers: HeaderMap,
     Path(save_id): Path<i64>,
 ) -> Result<Json<Value>, ApiErr> {
-    owned_save(&st, &headers, save_id)?;
+    let save = owned_save(&st, &headers, save_id)?;
     let list = saves::watchlist(&st.cfg, save_id).map_err(|e| internal(e.to_string()))?;
-    Ok(Json(json!({ "watch": list })))
+    let conn = db::open(&st.cfg.db_path).map_err(internal)?;
+    let mut cutoff = save.current_ts.clone();
+    if cutoff.ends_with("09:30:00") {
+        let first = matcher::first_date(&conn, &save)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| cutoff.chars().take(10).collect());
+        let d = chart::prev_date(&conn, &first).unwrap_or(first);
+        cutoff = format!("{d} 15:00:00");
+    }
+    let date = cutoff.chars().take(10).collect::<String>();
+    let mut out: Vec<Value> = Vec::new();
+    for w in list {
+        let quote = chart::quote_snapshot(&st.cfg, &conn, &w.code, &cutoff)
+            .ok()
+            .flatten()
+            .and_then(|q| serde_json::to_value(q).ok())
+            .unwrap_or(Value::Null);
+        let bars = chart::intraday_padded(&st.cfg, &conn, &w.code, &date, Some(cutoff.as_str()))
+            .unwrap_or_default();
+        out.push(json!({
+            "code": w.code, "name": w.name, "added_at": w.added_at,
+            "quote": quote, "bars": bars,
+        }));
+    }
+    Ok(Json(json!({ "watch": out, "date": date })))
 }
 
 async fn add_watch(

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { api, dlog, type ChartBar, type Holding, type OrderRow, type PoolRow, type Quote, type TradeMark, type TradeRow } from '../lib/api'
 import { TradeChart } from '../components/Charts'
+import OrderPanel from '../components/OrderPanel'
 import { Shell, cls, money, pct, useSaveDetail } from '../components/Shell'
 import { cacheGet, cacheSet } from '../lib/cache'
 
@@ -46,21 +47,8 @@ export default function TradePage() {
   const [advancing, setAdvancing] = useState(false)
   const [stopPlay, setStopPlay] = useState(false)
   const [flash, setFlash] = useState<string | null>(null)
-  const [msg, setMsg] = useState('')
   const [q, setQ] = useState('')
 
-  const [side, setSide] = useState<'buy' | 'sell'>('buy')
-  const [orderType, setOrderType] = useState<'limit' | 'market' | 'stop' | 'profit'>('market')
-  const [price, setPrice] = useState('')
-  const [qty, setQty] = useState('100')
-  const [condOpen, setCondOpen] = useState(false)
-  const [condSide, setCondSide] = useState<'buy' | 'sell'>('sell')
-  const [condUnit, setCondUnit] = useState<'price' | 'pct'>('price')
-  const [condDir, setCondDir] = useState<'le' | 'ge'>('le')
-  const [condVal, setCondVal] = useState('')
-  const [condExec, setCondExec] = useState<'market' | 'limit'>('market')
-  const [condExecPrice, setCondExecPrice] = useState('')
-  const [condQty, setCondQty] = useState('100')
 
   // 只应用「当前这只、当前周期」的响应。切股票/切周期时旧请求可能后到，
   // 不过期校验就会把别的股票的日K画到这只的 5 分K 上（闪一下无关股票）。
@@ -136,21 +124,22 @@ export default function TradePage() {
   const lastPx = Number(quote?.last) || Number(cur?.close) || 0
   const holding = useMemo(() => holdings.find(h => h.code === code), [holdings, code])
   const preopen = detail?.preopen
-
-  const priceFor = useRef('')
+  const [watched, setWatched] = useState(false)
   useEffect(() => {
-    if (!cur) return
-    if (period === 'intraday' || period === 'intraday5') return
-    // 同一只、同一价位就不重填；切股票时强制按新票现价重填
-    const key = `${code}:${bars.length}`
-    if (priceFor.current === key && price) return
-    const p = Number(cur.close)
-    if (p > 0) { setPrice(p.toFixed(2)); priceFor.current = key }
-  }, [cur, code, bars.length, period, price])
+    let alive = true
+    api.watch(saveId).then(r => { if (alive) setWatched(r.watch.some(w => w.code === code)) }).catch(() => {})
+    return () => { alive = false }
+  }, [saveId, code])
+  async function toggleWatch() {
+    try {
+      if (watched) await api.removeWatch(saveId, code)
+      else await api.addWatch(saveId, code)
+      setWatched(!watched)
+    } catch (e: any) { setErr(e.message) }
+  }
 
-  // 切股票时价格/行情快照重置
+  // 切股票时行情快照重置（委托价由 OrderPanel 按 priceKey 自己重填）
   useEffect(() => {
-    setPrice(''); setMsg('')
     setQuote(cacheGet<Quote>(`quote:${saveId}:${code}`) ?? null)
   }, [code, saveId])
 
@@ -192,7 +181,7 @@ export default function TradePage() {
         if (r.advance?.settled) {
           setStopPlay(true)
           setAdvQueueReset()
-          setMsg('本局已走完区间，自动结算')
+          setErr('本局已走完区间，自动结算')
           break
         }
         setDetail(r.detail); cacheSet(`detail:${saveId}`, r.detail)
@@ -219,111 +208,8 @@ export default function TradePage() {
     finally { advQueue.current = 0; advBusy.current = false; setAdvancing(false) }
   }
 
-  /** 点按钮：校验后直接下单（不再弹确认框，行简嫌碍事） */
-  function submit() {
-    setMsg('')
-    let sendQty = Number(qty) || 0
-    if (side === 'sell') {
-      const posNow = detail?.account?.positions?.find(p => p.code === code)
-      const avail = posNow ? posNow.avail_qty : (holding?.avail_qty ?? 0)
-      if (sendQty > avail) {
-        sendQty = Math.floor(avail / 100) * 100
-        setQty(sendQty > 0 ? String(sendQty) : '')
-        if (sendQty <= 0) { setMsg('可卖数量为 0，无法卖出'); return }
-        setMsg(`已按可卖数量调整为 ${sendQty} 股`)
-      }
-    }
-    if (sendQty <= 0) { setMsg('数量不对'); return }
-    const body: any = { code, side, order_type: orderType, qty: sendQty }
-    if (orderType !== 'market') {
-      const p = Number(price)
-      if (!(p > 0)) { setMsg('请填委托价'); return }
-      body.price = p
-    }
-    void doSubmit(body)
-  }
-
-  async function doSubmit(body: any) {
-    try {
-      const r = await api.order(saveId, body)
-      setMsg(`已挂 #${r.order_id}${r.frozen ? `，冻结 ${money(r.frozen)}` : ''}`)
-      await refresh(); await loadAux(code)
-    } catch (e: any) { setMsg(e.message) }
-  }
-
-  // 按可用资金/可卖数量算最接近的整手数量（费用精确算，避免刚好差几块钱挂不上）
-  function qtyByFrac(frac: number, opts?: { sell?: boolean; px?: number }) {
-    const sell = opts?.sell ?? side === 'sell'
-    if (sell) {
-      // 只用「可卖」这一个口径：账户快照最新优先，marks 的持仓是缓存可能过期。
-      // 绝不能用 qty 兜底，否则 T+1 当天会填出超过可卖的数量，卖单被拒。
-      const posNow = detail?.account?.positions?.find(p => p.code === code)
-      const avail = posNow ? posNow.avail_qty : (holding?.avail_qty ?? 0)
-      if (avail < 100) return 0
-      if (frac >= 1) return Math.floor(avail / 100) * 100
-      return Math.floor((avail * frac) / 100) * 100
-    }
-    const poolLast = pool.find(p => p.code === code)?.last ?? 0
-    // 市价单没有委托价：必须用现价。否则会用到上一只股票残留的 price（全仓算少）
-    const ref = orderType === 'market'
-      ? (Number(poolLast) || lastPx || 0)
-      : (Number(price) || lastPx || Number(poolLast) || 0)
-    const px = opts?.px ?? ref
-    const cash = detail?.account?.cash ?? 0   // 已扣冻结，就是可用
-    if (!px || px <= 0 || cash <= 0) return 0
-    const budget = cash * frac
-    // 佣金 0.025%（最低 5）+ 过户费 0.001%
-    const cost = (n: number) => {
-      const amt = px * n
-      return amt + Math.max(5, amt * 0.00025) + amt * 0.00001
-    }
-    let n = Math.floor(budget / (px * 100 * 1.00026)) * 100
-    while (n > 0 && cost(n) > budget + 1e-6) n -= 100
-    return Math.max(0, n)
-  }
-
-  function quickRow(set: (v: string) => void, opts?: { sell?: boolean; px?: number }) {
-    return (
-      <div className="grid grid-cols-4 gap-1">
-        {([['1/4', 0.25], ['1/3', 1 / 3], ['1/2', 0.5], ['全仓', 1]] as [string, number][]).map(([label, f]) => (
-          <button key={label} type="button"
-                  onClick={() => {
-                    const n = qtyByFrac(f, opts)
-                    set(n > 0 ? String(n) : '')
-                    if (n <= 0 && (opts?.sell ?? side === 'sell')) {
-                      const posNow = detail?.account?.positions?.find(p => p.code === code)
-                      const total = posNow?.qty ?? holding?.qty ?? 0
-                      setMsg(total > 0
-                        ? `今天买入的 ${total} 股 T+1，次日才能卖`
-                        : '当前没有可卖持仓')
-                    } else { setMsg('') }
-                  }}
-                  className="py-1 rounded bg-line/50 text-[10px] text-muted hover:text-slate-200">{label}</button>
-        ))}
-      </div>
-    )
-  }
-
-  async function submitCond() {
-    setMsg('')
-    const v = Number(condVal)
-    if (!(v > 0)) { setMsg('请填触发值'); return }
-    try {
-      const r = await api.order(saveId, {
-        code, side: condSide, order_type: 'trigger', qty: Number(condQty),
-        price: null,
-        trigger_kind: `${condUnit === 'price' ? 'price' : 'pct'}_${condDir}`,
-        trigger_value: v,
-        exec_kind: condExec,
-        exec_price: condExec === 'limit' ? Number(condExecPrice) || null : null,
-      })
-      setMsg(`条件单已挂 #${r.order_id}${r.frozen ? `，冻结 ${money(r.frozen)}` : ''}`)
-      setCondOpen(false); await refresh()
-    } catch (e: any) { setMsg(e.message) }
-  }
-
   async function cancel(oid: number) {
-    try { await api.cancel(saveId, oid); await refresh() } catch (e: any) { setMsg(e.message) }
+    try { await api.cancel(saveId, oid); await refresh() } catch (e: any) { setErr(e.message) }
   }
 
   function setParam(k: string, v: string) {
@@ -352,83 +238,6 @@ export default function TradePage() {
     { k: '金额', v: quote?.amount != null ? yiq(quote.amount) : '—' },
     { k: '量比', v: quote?.volume_ratio == null ? '—' : quote.volume_ratio.toFixed(2) },
   ]
-
-  // ---------- 下单面板 ----------
-  const orderPanel = (
-    <div className="p-2 space-y-1.5">
-      <div className="grid grid-cols-2 gap-1">
-        <button onClick={() => setSide('buy')}
-                className={`py-1.5 rounded text-xs ${side === 'buy' ? 'bg-up text-white' : 'bg-line/60 text-muted'}`}>买入</button>
-        <button onClick={() => setSide('sell')}
-                className={`py-1.5 rounded text-xs ${side === 'sell' ? 'bg-down text-black' : 'bg-line/60 text-muted'}`}>卖出</button>
-      </div>
-      <div className="grid grid-cols-3 gap-1">
-        {([['market', '市价'], ['limit', '限价'], ['cond', '条件']] as const).map(([k, label]) => (
-          <button key={k}
-                  onClick={() => {
-                    if (k === 'cond') {
-                      setCondSide(side); setCondUnit('price'); setCondDir('le')
-                      setCondVal(''); setCondExec('market'); setCondExecPrice('')
-                      setCondOpen(true); return
-                    }
-                    setOrderType(k as any)
-                  }}
-                  className={`py-1 rounded text-xs ${orderType === k ? 'bg-accent text-white' : 'bg-line/60 text-muted'}`}>
-            {label}
-          </button>
-        ))}
-      </div>
-      <label className="block">
-        <span className="label">数量（100 的倍数）</span>
-        <input className="input num !py-1 !text-xs" inputMode="numeric"
-               value={qty} onChange={e => setQty(e.target.value)} />
-      </label>
-      {orderType !== 'market' && (
-        <label className="block">
-          <span className="label">委托价（默认现价，可改）</span>
-          <input className="input num !py-1 !text-xs" inputMode="decimal"
-                 value={price} onChange={e => setPrice(e.target.value)} />
-        </label>
-      )}
-      <div className="grid grid-cols-4 gap-1">
-        {[100, 500, 1000, 2000].map(n => (
-          <button key={n} onClick={() => setQty(String(n))}
-                  className="py-1 rounded bg-line/50 text-[10px] text-muted hover:text-slate-200">{n}</button>
-        ))}
-      </div>
-      {quickRow(setQty, { sell: side === 'sell' })}
-      <button onClick={submit}
-              className={`w-full py-2 rounded text-xs font-medium ${side === 'buy' ? 'bg-up text-white' : 'bg-down text-black'}`}>
-        {side === 'buy' ? '买入' : '卖出'} {code}
-      </button>
-      {msg && <div className="text-[11px] text-accent break-all">{msg}</div>}
-      {holding && (
-        <div className="text-[11px] text-muted num">
-          持仓 {holding.qty} · 可卖 {holding.avail_qty} · 成本 {holding.cost.toFixed(2)}
-        </div>
-      )}
-      {preopen && <div className="text-[11px] text-muted">未开盘：只能挂限价单</div>}
-      {detail?.account && (
-        <div className="pt-2 mt-1 border-t border-line space-y-0.5 text-[11px]">
-          {([
-            ['总资产', money(detail.account.nav), ''],
-            ['可用', money(detail.account.cash), ''],
-            ['冻结', money(detail.account.frozen_cash), ''],
-            ['市值', money(detail.account.market_value), ''],
-            ['总盈亏', `${money(detail.account.pnl)} (${pct(detail.account.pnl_pct)})`, cls(detail.account.pnl)],
-            ['今日盈亏', `${money(detail.account.today_pnl ?? 0)} (${pct(detail.account.today_pnl_pct ?? 0)})`, cls(detail.account.today_pnl ?? 0)],
-            ['本月盈亏', `${money(detail.account.month_pnl ?? 0)} (${pct(detail.account.month_pnl_pct ?? 0)})`, cls(detail.account.month_pnl ?? 0)],
-            ['持仓盈亏', `${money(detail.account.position_pnl ?? 0)} (${pct(detail.account.position_pnl_pct ?? 0)})`, cls(detail.account.position_pnl ?? 0)],
-          ] as [string, string, string][]).map(([k, v, c]) => (
-            <div key={k} className="flex justify-between">
-              <span className="text-muted">{k}</span>
-              <span className={`num ${c}`}>{v}</span>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  )
 
   // ---------- 表格 ----------
   const tables = (
@@ -630,6 +439,10 @@ export default function TradePage() {
                   {quote?.chg != null ? `${quote.chg >= 0 ? '+' : ''}${quote.chg.toFixed(2)}` : ''}
                   {quote?.chg_pct != null ? `  ${pct(quote.chg_pct)}` : ''}
                 </span>
+                <button onClick={toggleWatch} title={watched ? '移出自选' : '加入自选'}
+                        className={`shrink-0 px-1.5 py-0.5 rounded border ${watched ? 'border-accent text-accent bg-accent/15' : 'border-line/60 text-muted hover:text-slate-200'}`}>
+                  {watched ? '★ 已自选' : '☆ 加自选'}
+                </button>
                 <span className="flex-1 min-w-2" />
                 {PERIODS.map(([k, label]) => (
                   <button key={k} onClick={() => setParam('period', k)}
@@ -664,7 +477,12 @@ export default function TradePage() {
 
           {/* ===== 右：下单（桌面） ===== */}
           <aside className="hidden md:block w-[230px] shrink-0 border-l border-line overflow-auto text-xs">
-            {orderPanel}
+            <OrderPanel
+              saveId={saveId} code={code} name={curName}
+              holding={holding} account={detail?.account}
+              lastPx={lastPx} preopen={preopen}
+              priceKey={`${code}:${bars.length}`}
+              onPlaced={async () => { await refresh(); await loadAux(code) }} />
           </aside>
 
           {/* ===== 手机端：下单 / 表格 二选一 ===== */}
@@ -683,7 +501,14 @@ export default function TradePage() {
               ))}
             </div>
             <div className="overflow-visible">
-              {mobileTab === 'order' ? orderPanel : tables}
+              {mobileTab === 'order' ? (
+                <OrderPanel
+                  saveId={saveId} code={code} name={curName}
+                  holding={holding} account={detail?.account}
+                  lastPx={lastPx} preopen={preopen}
+                  priceKey={`${code}:${bars.length}`}
+                  onPlaced={async () => { await refresh(); await loadAux(code) }} />
+              ) : tables}
             </div>
           </div>
         </div>
@@ -694,87 +519,6 @@ export default function TradePage() {
           {tables}
         </div>
       </div>
-
-      {condOpen && (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4"
-             onClick={() => setCondOpen(false)}>
-          <div className="card p-4 w-full max-w-xs space-y-2 text-xs max-h-[90vh] overflow-y-auto"
-               onClick={e => e.stopPropagation()}>
-            <div className="font-medium text-sm">条件单 · {code} {curName}</div>
-
-            <div className="grid grid-cols-2 gap-1">
-              <button onClick={() => setCondSide('buy')}
-                      className={`py-1.5 rounded ${condSide === 'buy' ? 'bg-up text-white' : 'bg-line/60 text-muted'}`}>条件买入</button>
-              <button onClick={() => setCondSide('sell')}
-                      className={`py-1.5 rounded ${condSide === 'sell' ? 'bg-down text-black' : 'bg-line/60 text-muted'}`}>条件卖出</button>
-            </div>
-
-            <div>
-              <span className="label">触发条件</span>
-              <div className="grid grid-cols-2 gap-1">
-                {([['price', '按价格'], ['pct', '按涨跌幅']] as const).map(([u, l]) => (
-                  <button key={u} onClick={() => setCondUnit(u)}
-                          className={`py-1 rounded ${condUnit === u ? 'bg-accent text-white' : 'bg-line/60 text-muted'}`}>{l}</button>
-                ))}
-              </div>
-              <div className="grid grid-cols-2 gap-1 mt-1">
-                {([['le', condUnit === 'price' ? '跌到价 ≤' : '跌幅 ≥ %'],
-                   ['ge', condUnit === 'price' ? '涨到价 ≥' : '涨幅 ≥ %']] as const).map(([d, l]) => (
-                  <button key={d} onClick={() => setCondDir(d)}
-                          className={`py-1 rounded ${condDir === d ? 'bg-accent text-white' : 'bg-line/60 text-muted'}`}>{l}</button>
-                ))}
-              </div>
-              <input className="input num !py-1 !text-xs mt-1" inputMode="decimal" value={condVal}
-                     onChange={e => setCondVal(e.target.value)}
-                     placeholder={condUnit === 'price'
-                       ? (cur ? `如 ${Number(cur.close).toFixed(2)}` : '触发价')
-                       : '如 2 表示 2%'} />
-              <div className="text-[10px] text-muted mt-0.5">
-                {condUnit === 'price'
-                  ? (condDir === 'le' ? '5 分钟最低价触及即触发' : '5 分钟最高价触及即触发')
-                  : '相对昨收的涨跌幅'}
-              </div>
-            </div>
-
-            <div>
-              <span className="label">触发后怎么成交</span>
-              <div className="grid grid-cols-2 gap-1">
-                {([['market', '市价'], ['limit', '限价']] as const).map(([k, l]) => (
-                  <button key={k} onClick={() => setCondExec(k)}
-                          className={`py-1 rounded ${condExec === k ? 'bg-accent text-white' : 'bg-line/60 text-muted'}`}>{l}</button>
-                ))}
-              </div>
-              {condExec === 'limit' && (
-                <input className="input num !py-1 !text-xs mt-1" inputMode="decimal" value={condExecPrice}
-                       onChange={e => setCondExecPrice(e.target.value)} placeholder="限价委托价" />
-              )}
-            </div>
-
-            <label className="block">
-              <span className="label">数量</span>
-              <div className="grid grid-cols-4 gap-1">
-                {[100, 200, 500, 1000].map(n => (
-                  <button key={n} onClick={() => setCondQty(String(n))}
-                          className="py-1 rounded bg-line/50 text-[10px] text-muted">{n}</button>
-                ))}
-              </div>
-              <input className="input num !py-1 !text-xs mt-1" inputMode="numeric" value={condQty}
-                     onChange={e => setCondQty(e.target.value)} />
-            </label>
-            {quickRow(setCondQty, { sell: condSide === 'sell' })}
-            <div className="text-[10px] text-muted num">
-              {condSide === 'sell'
-                ? `持仓 ${holding?.qty ?? 0} · 可卖 ${holding?.avail_qty ?? 0}`
-                : `可用 ${money(detail?.account?.cash ?? 0)}`}
-            </div>
-
-            <div className="flex gap-2 pt-1">
-              <button className="btn-ghost flex-1 !py-1.5" onClick={() => setCondOpen(false)}>取消</button>
-              <button className="btn-primary flex-1 !py-1.5" onClick={submitCond}>挂出</button>
-            </div>
-          </div>
-        </div>
-      )}
     </Shell>
   )
 }

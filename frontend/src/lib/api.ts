@@ -207,7 +207,7 @@ export const api = {
     req<{ orders: OrderRow[] }>(`/saves/${saveId}/orders${status ? `?status=${status}` : ''}`),
   trades: (saveId: number) => req<{ trades: TradeRow[] }>(`/saves/${saveId}/trades`),
 
-  watch: (saveId: number) => req<{ watch: { code: string; name: string }[] }>(`/saves/${saveId}/watch`),
+  watch: (saveId: number) => req<{ watch: WatchItem[]; date: string }>(`/saves/${saveId}/watch`),
   addWatch: (saveId: number, code: string) => req(`/saves/${saveId}/watch/${code}`, { method: 'POST' }),
   removeWatch: (saveId: number, code: string) => req(`/saves/${saveId}/watch/${code}`, { method: 'DELETE' }),
 
@@ -356,6 +356,11 @@ export interface TradeRow {
 }
 export interface Fill { order_id: number; code: string; side: string; price: number; qty: number; reason: string }
 export interface PoolRow { code: string; name: string; last: number | null; chg: number | null }
+export interface WatchItem {
+  code: string; name: string; added_at: string
+  quote: Quote | null
+  bars: ChartBar[]
+}
 export interface Quote {
   code: string
   ts?: string
