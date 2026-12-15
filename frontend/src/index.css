@@ -1,0 +1,53 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+}
+
+html, body, #root {
+  height: 100%;
+  margin: 0;
+}
+
+/* Android 全屏（edge-to-edge）下内容会顶到状态栏底下，
+   留出系统栏的安全区，否则顶部按钮点不到、文字被时间电量遮住 */
+#root {
+  box-sizing: border-box;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* 窄屏（手机）兜底：状态栏高度至少按 26px 留，env() 拿不到也有位置 */
+@media (max-width: 900px) {
+  #root {
+    padding-top: max(env(safe-area-inset-top, 0px), 26px);
+    padding-bottom: max(env(safe-area-inset-bottom, 0px), 8px);
+  }
+}
+
+body {
+  background: #0b0e14;
+  color: #dfe6f2;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', 'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: #263043; border-radius: 4px; }
+::-webkit-scrollbar-track { background: transparent; }
+
+.num { font-variant-numeric: tabular-nums; }
+
+@layer components {
+  .card { @apply bg-panel border border-line rounded-xl; }
+  .btn { @apply px-3 py-1.5 rounded-lg text-sm font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed; }
+  .btn-primary { @apply btn bg-accent text-white hover:brightness-110; }
+  .btn-ghost { @apply btn bg-line/60 text-slate-200 hover:bg-line; }
+  .btn-sell { @apply btn bg-down text-black hover:brightness-110; }
+  .input { @apply bg-bg border border-line rounded-lg px-3 py-2 text-sm outline-none focus:border-accent w-full; }
+  .label { @apply text-xs text-muted mb-1; }
+  .pill-btn { @apply inline-flex items-center border border-line bg-panel/80 text-slate-300 rounded-full px-3.5 py-1.5 text-xs hover:border-[#33507e] hover:text-white transition-colors; }
+  .tool-link { @apply bg-transparent px-2.5 py-1 rounded-lg hover:bg-panel hover:text-slate-300 transition-colors; }
+}

@@ -1,0 +1,15 @@
+# 依赖与构建产物
+node_modules/
+frontend/dist/
+frontend/tsconfig.*.tsbuildinfo
+rust/target/
+app/src-tauri/target/
+# Tauri 生成的 Android 工程（CI 里 `tauri android init` 现生成）
+app/src-tauri/gen/
+# 本地草稿 / 临时物
+*.log
+tmp/
+*.db
+*.db-wal
+*.db-shm
+*.db.zst

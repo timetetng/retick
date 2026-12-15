@@ -1,0 +1,14 @@
+{
+  "name": "retick-app",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "tauri": "tauri",
+    "android": "tauri android",
+    "build:frontend": "pnpm --dir ../frontend build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.9.1"
+  }
+}

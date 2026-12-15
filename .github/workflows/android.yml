@@ -1,0 +1,97 @@
+name: android
+
+on:
+  push:
+    branches: ["main", "rust-android"]
+    paths-ignore:
+      - "**.md"
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      NDK_VERSION: "27.0.12077973"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Android NDK
+        run: |
+          echo "sdk at $ANDROID_HOME"
+          ls $ANDROID_HOME
+          if [ ! -d "$ANDROID_HOME/ndk/$NDK_VERSION" ]; then
+            yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "ndk;$NDK_VERSION" >/dev/null
+          fi
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> $GITHUB_ENV
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> $GITHUB_ENV
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: "app/src-tauri -> target"
+
+      - name: 前端依赖 + 构建
+        run: |
+          cd frontend
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Tauri CLI 依赖
+        run: |
+          cd app
+          pnpm install
+
+      - name: 生成 Android 工程
+        run: |
+          cd app
+          pnpm tauri android init --ci
+
+      - name: 构建 APK（release, aarch64）
+        run: |
+          cd app
+          pnpm tauri android build --apk --target aarch64
+
+      - name: 签名 APK（debug keystore）
+        run: |
+          mkdir -p out
+          BT="$ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)"
+          # 用仓库里固定的 keystore：每次现生成会让签名指纹变化，
+          # 新包装不上旧包，用户只能卸载重装，数据全丢
+          base64 -d app/debug.keystore.b64 > debug.keystore
+          keytool -list -keystore debug.keystore -storepass android | tail -3
+          APK=$(find app/src-tauri/gen/android -name "*-unsigned.apk" | head -1)
+          echo "unsigned: $APK"
+          "$BT/zipalign" -f 4 "$APK" app-aligned.apk
+          "$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android \
+            --key-pass pass:android --out out/retick.apk app-aligned.apk
+          "$BT/apksigner" verify out/retick.apk
+          ls -lh out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: retick-apk
+          path: out/retick.apk
+          if-no-files-found: error

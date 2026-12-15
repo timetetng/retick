@@ -1,0 +1,39 @@
+[package]
+name = "qg-app"
+version = "0.1.0"
+edition = "2021"
+description = "Retick Android app (Tauri 2 shell + embedded axum backend)"
+rust-version = "1.77"
+
+[lib]
+name = "qg_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }
+qg-core = { path = "../../rust/crates/qg-core" }
+qg-server = { path = "../../rust/crates/qg-server" }
+anyhow = "1"
+axum = "0.8.9"
+tower = { version = "0.5", features = ["util"] }
+local-ip-address = "0.6"
+
+[features]
+# 由 tauri 生成 / Android 构建时启用
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
