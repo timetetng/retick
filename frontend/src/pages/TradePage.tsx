@@ -24,7 +24,9 @@ export default function TradePage() {
   const { id } = useParams()
   const saveId = Number(id)
   const [sp, setSp] = useSearchParams()
-  const code = sp.get('code') || '600036'
+  const lastCodeKey = `lastCode:${saveId}`
+  // 切到别的页再回来时 URL 不带 code，接着看上次那只
+  const code = sp.get('code') || localStorage.getItem(lastCodeKey) || '600036'
   const period = (sp.get('period') || 'm5') as 'day' | 'week' | 'm5' | 'm5d' | 'intraday' | 'intraday5'
 
   const { detail, err, setErr, refresh, setDetail } = useSaveDetail(saveId)
@@ -105,9 +107,10 @@ export default function TradePage() {
   }, [saveId, period, setErr])
 
   useEffect(() => { loadAux(code) }, [loadAux, code])
-  // 首次进入（URL 未带 code）时选池子第一只，避免选到不在池里的股票
+  useEffect(() => { localStorage.setItem(lastCodeKey, code) }, [lastCodeKey, code])
+  // 所选股票不在池里（含 URL 未带 code 且没存过）时选池子第一只
   useEffect(() => {
-    if (!pool.length || !sp.get('code')) return
+    if (!pool.length) return
     if (!pool.some(p => p.code === code)) setParam('code', pool[0].code)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pool])
