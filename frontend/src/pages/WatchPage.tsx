@@ -111,8 +111,12 @@ export default function WatchPage() {
                       {chgPct != null ? pct(chgPct) : ''}
                     </div>
                   </div>
-                  <button onClick={() => setModal({ item: it, side: 'buy' })}
-                          className="shrink-0 px-2.5 py-2 rounded text-[11px] btn-primary">交易</button>
+                  <div className="shrink-0 flex flex-col gap-1">
+                    <button onClick={() => setModal({ item: it, side: 'buy' })}
+                            className="px-2.5 py-1 rounded text-[11px] bg-up text-white">买</button>
+                    <button onClick={() => setModal({ item: it, side: 'sell' })}
+                            className="px-2.5 py-1 rounded text-[11px] bg-down text-black">卖</button>
+                  </div>
                   <button onClick={() => removeWatch(it.code)} title="移出自选"
                           className="shrink-0 text-muted hover:text-up px-1 text-sm">×</button>
                 </div>
@@ -129,7 +133,7 @@ export default function WatchPage() {
                onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between px-2 pt-2">
               <div className="font-medium text-sm truncate">
-                交易 · {modal.item.name || modal.item.code}
+                {modal.side === 'buy' ? '买入' : '卖出'} · {modal.item.name || modal.item.code}
                 <span className="num text-muted text-[11px] ml-1.5">{modal.item.code}</span>
               </div>
               <button className="text-muted hover:text-slate-200 px-1" onClick={() => setModal(null)}>✕</button>
